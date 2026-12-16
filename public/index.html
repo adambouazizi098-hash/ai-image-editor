@@ -53,16 +53,84 @@
     </div>
     <div class="panel">
       <h2>Output</h2>
-      <div class="result"><div><strong>Your result will appear here</strong><span class="small">Connect ComfyUI to enable generation and editing.</span></div></div>
+      <div class="result" id="output"><div><strong>Your result will appear here</strong><span class="small">Connect ComfyUI and configure a model workflow to enable generation.</span></div></div>
     </div>
   </section>
 </main>
 <script>
-const statusEl=document.getElementById('status'),run=document.getElementById('run'),mode=document.getElementById('mode'),model=document.getElementById('model'),imageInput=document.getElementById('image'),preview=document.getElementById('preview'),notice=document.getElementById('notice');
-function syncMode(){const m=mode.value;document.getElementById('uploadField').style.display=m==='generate'?'none':'block';const allowed=m==='generate'?['flux-dev','sdxl']:m==='edit'?['kontext']:['flux-fill','sdxl-inpaint'];for(const o of model.options)o.hidden=!allowed.includes(o.value);if(!allowed.includes(model.value))model.value=allowed[0]}
-mode.addEventListener('change',syncMode);syncMode();
-imageInput.addEventListener('change',()=>{const f=imageInput.files[0];if(!f){preview.style.display='none';return}if(f.size>5*1024*1024){notice.textContent='That image is over the 5 MB upload limit. Choose a smaller image.';imageInput.value='';preview.style.display='none';return}preview.src=URL.createObjectURL(f);preview.style.display='block'});
-fetch('/api/health').then(r=>r.json()).then(data=>{if(data.connected){statusEl.innerHTML='<span class="dot" style="background:#55c98a"></span>Local engine connected';notice.textContent='ComfyUI is reachable. Model workflows still need to be configured before generation is enabled.'}else{statusEl.innerHTML='<span class="dot"></span>Local engine not connected';notice.textContent=data.message||'The website is ready. Configure a secure COMFYUI_URL connection on the backend to connect your laptop.'}}).catch(()=>{statusEl.textContent='Engine status unavailable'});
+const statusEl=document.getElementById('status'),run=document.getElementById('run'),mode=document.getElementById('mode'),model=document.getElementById('model'),imageInput=document.getElementById('image'),preview=document.getElementById('preview'),notice=document.getElementById('notice'),output=document.getElementById('output');
+let engineConnected=false,modelReadiness={},busy=false;
+function syncMode(){
+  const m=mode.value;
+  document.getElementById('uploadField').style.display=m==='generate'?'none':'block';
+  const allowed=m==='generate'?['flux-dev','sdxl']:m==='edit'?['kontext']:['flux-fill','sdxl-inpaint'];
+  for(const option of model.options) option.hidden=!allowed.includes(option.value);
+  if(!allowed.includes(model.value)) model.value=allowed[0];
+  updateButton();
+}
+function updateButton(){
+  const ready=!!modelReadiness[model.value];
+  run.disabled=busy||!engineConnected||!ready;
+  run.textContent=busy?'Working…':!engineConnected?'Connect the local engine first':!ready?'Workflow not configured yet':'Run model';
+}
+function showMessage(title,message){
+  output.replaceChildren();
+  const wrap=document.createElement('div'),strong=document.createElement('strong'),small=document.createElement('span');
+  strong.textContent=title;small.className='small';small.textContent=message;
+  wrap.append(strong,small);output.append(wrap);
+}
+async function refreshStatus(){
+  try{
+    const [healthResponse,modelsResponse]=await Promise.all([fetch('/api/health'),fetch('/api/models')]);
+    const health=await healthResponse.json(),models=await modelsResponse.json();
+    engineConnected=!!health.connected;
+    modelReadiness=Object.fromEntries((models.models||[]).map(item=>[item.id,item.ready]));
+    statusEl.innerHTML=engineConnected?'<span class="dot" style="background:#55c98a"></span>Local engine connected':'<span class="dot"></span>Local engine not connected';
+    const readyCount=Object.values(modelReadiness).filter(Boolean).length;
+    notice.textContent=!engineConnected?(health.message||'Start ComfyUI and its secure tunnel to connect the local engine.'):readyCount?readyCount+' model workflow(s) configured. Choose a ready model to begin.':'ComfyUI is reachable. The five model workflows still need to be added in API format before generation can run.';
+  }catch{
+    engineConnected=false;statusEl.textContent='Engine status unavailable';
+    notice.textContent='Could not load engine status. Check the backend deployment.';
+  }
+  updateButton();
+}
+mode.addEventListener('change',syncMode);
+model.addEventListener('change',updateButton);
+imageInput.addEventListener('change',()=>{
+  const file=imageInput.files[0];
+  if(!file){preview.style.display='none';return}
+  if(file.size>5*1024*1024){notice.textContent='That image is over the 5 MB upload limit. Choose a smaller image.';imageInput.value='';preview.style.display='none';return}
+  preview.src=URL.createObjectURL(file);preview.style.display='block';
+});
+run.addEventListener('click',async()=>{
+  if(busy)return;
+  const file=imageInput.files[0];
+  if(mode.value!=='generate'&&!file){showMessage('Image required','Upload a reference image before running this mode.');return}
+  const data=new FormData();
+  data.append('mode',mode.value);data.append('model',model.value);data.append('prompt',document.getElementById('prompt').value);
+  if(file)data.append('image',file);
+  busy=true;updateButton();showMessage('Submitting workflow','Sending your request to ComfyUI…');
+  try{
+    const response=await fetch('/api/generate',{method:'POST',body:data});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'The workflow could not be submitted.');
+    showMessage('Generating…','ComfyUI accepted the job. This may take a while.');
+    for(let attempt=0;attempt<90;attempt++){
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      const statusResponse=await fetch('/api/result/'+encodeURIComponent(result.promptId));
+      const status=await statusResponse.json();
+      if(!statusResponse.ok)throw new Error(status.error||'Could not check the generation status.');
+      if(status.status==='completed'&&status.images?.length){
+        output.replaceChildren();
+        for(const item of status.images){const img=document.createElement('img');img.src=item.url;img.alt='Generated image';img.style.cssText='max-width:100%;max-height:520px;object-fit:contain;border-radius:12px;margin:8px';output.append(img)}
+        break;
+      }
+      if(attempt===89)showMessage('Still processing','The job is still running. You can check again shortly.');
+    }
+  }catch(error){showMessage('Could not generate image',error.message)}
+  finally{busy=false;updateButton()}
+});
+syncMode();refreshStatus();
 </script>
 </body>
 </html>
