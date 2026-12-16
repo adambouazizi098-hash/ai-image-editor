@@ -99,7 +99,7 @@
   },
   "9": {
     "inputs": {
-      "text": "",
+      "text": "{{PROMPT}}",
       "clip": [
         "2",
         0
