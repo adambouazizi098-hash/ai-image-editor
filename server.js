@@ -46,17 +46,10 @@ app.get("/api/health", async (req, res) => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const gatewayToken = process.env.COMFYUI_TOKEN;
-    if (!gatewayToken) {
-      return res.json({ connected: false, message: "COMFYUI_TOKEN is missing. Configure the private gateway token in the backend environment." });
-    }
-    const response = await fetch(new URL("/system_stats", base), {
+    const response = await fetch(new URL("system_stats", base.href.endsWith("/") ? base : new URL(base.href + "/")), {
       method: "GET",
       signal: controller.signal,
-      headers: {
-        "Accept": "application/json",
-        "Authorization": `Bearer ${gatewayToken}`
-      }
+      headers: { "Accept": "application/json" }
     });
     if (!response.ok) {
       return res.json({ connected: false, message: "The ComfyUI address responded, but its health check was unsuccessful." });
