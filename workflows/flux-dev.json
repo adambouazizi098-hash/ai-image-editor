@@ -106,7 +106,7 @@
   },
   "9": {
     "inputs": {
-      "text": "A beautiful mountain landscape at sunset, highly detailed",
+      "text": "{{PROMPT}}",
       "clip": [
         "2",
         0
