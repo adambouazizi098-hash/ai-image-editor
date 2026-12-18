@@ -43,7 +43,11 @@ function comfyBase() {
 }
 
 function comfyEndpoint(endpoint) {
-  return new URL(endpoint.replace(/^\/+/, ""), comfyBase());
+  const token = process.env.COMFYUI_GATEWAY_TOKEN;
+  if (!token) throw new Error("COMFYUI_GATEWAY_TOKEN is not configured.");
+  const base = comfyBase();
+  base.pathname = base.pathname.replace(/\/+$/, "") + "/" + encodeURIComponent(token) + "/";
+  return new URL(endpoint.replace(/^\/+/, ""), base);
 }
 
 async function comfyFetch(endpoint, options = {}) {
